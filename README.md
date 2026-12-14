@@ -46,12 +46,27 @@ id from its allocation address), so rebuilt widgets with matching keys keep thei
 
 ## Build & run
 
-Needs a Mantiq toolchain (`nizam build`) — developed against mantiq `0.3.0`:
+Works with the **installed Nizam release v0.3.0** (no dev toolchain needed):
 
 ```sh
-nizam build src/demo.nz -o /tmp/pythra-demo --lib-dir ../mantiq
-/tmp/pythra-demo            # prints patches + HTML, writes /tmp/pythra-demo.html
+ulimit -s unlimited          # frontend recursion needs more than the default 8 MB stack
+nizam run src/demo.nz        # prints patches + HTML, writes /tmp/pythra-demo.html
 ```
+
+The demo also writes `/tmp/pythra-demo.html` — open it in a browser to see the
+rendered counter (button `onclick` wiring is emitted but inert without the
+JS bridge, which is out of scope for the slice).
+
+### Troubleshooting (v0.3.0 deb)
+
+- **`duplicate struct declaration` in `std/collections.nz`**: a stale v0.2.0-era
+  std in `~/.local/lib/mantiq/std` shadows the deb's std. Replace it with the
+  fresh one:
+  ```sh
+  mv ~/.local/lib/mantiq/std ~/.local/lib/mantiq/std.bak
+  ln -s /usr/lib/mantiq/std ~/.local/lib/mantiq/std
+  ```
+- **segfault while compiling**: raise the stack limit (`ulimit -s unlimited`).
 
 The demo also writes `/tmp/pythra-demo.html` — open it in a browser to see the
 rendered counter (button `onclick` wiring is emitted but inert without the
