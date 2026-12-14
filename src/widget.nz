@@ -1,0 +1,260 @@
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String, StringBuilder
+// pythra-mantiq — Widget core (vertical slice of the PyThra UI model).
+//
+// NOTE: no fn-typed struct fields — the current compiler mis-types
+// fn-value field stores (fn-typed fields work only as dead declarations,
+// as in std/mem.nz). build hooks are `build_kind` tags dispatched by the
+// framework instead.
+
+
+// Internal ids derive from the allocation address (leak-mode allocator
+// never reuses memory, so each widget's address is a unique id).
+fn id_from_addr(a as usize) as String:
+    let sb as StringBuilder = StringBuilder.make()
+    sb.append("w_")
+    extern fn sprintf(str as ptr[u8], format as cstr, ...) as i32
+    let buf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+    let _ as i32 = sprintf(buf, "%lx" to cstr, a)
+    sb.append(buf to cstr)
+    let out as String = sb.to_string()
+    return out
+
+
+// Optional "ID card" for a widget (lists, forms, anything stateful).
+struct Key:
+    public var value as String
+
+
+fn key_new(v as String) as Key:
+    var k as Key = Key()
+    (deref k).value = String.make(v.data to cstr)
+    return k
+
+
+// strcmp wrapper (one extern in one place; call sites use a plain fn).
+fn str_eq(a as cstr, b as cstr) as bool:
+    extern fn strcmp(s1 as cstr, s2 as cstr) as i32
+    if strcmp(a, b) == 0 to i32:
+        return True
+    return False
+
+
+// Composable hosts render children into the SAME parent DOM node.
+fn is_composable(kind as cstr) as bool:
+    if str_eq(kind, "StatefulWidget" to cstr):
+        return True
+    if str_eq(kind, "StatelessWidget" to cstr):
+        return True
+    if str_eq(kind, "VirtualListView" to cstr):
+        return True
+    if str_eq(kind, "VirtualGridView" to cstr):
+        return True
+    return False
+
+
+struct Widget:
+    public var kind as String
+    public var key as String // "" when no Key given
+    public var internal_id as String
+    public var css_class as String // space-separated class names
+    public var props as Dict[String, String]
+    public var children as List[ptr[Widget]]
+    public var build_kind as i32 // 0 = leaf (no build hook)
+
+
+fn widget_new(kind as cstr) as ptr[Widget]:
+    let w as ptr[Widget] = make[Widget](1 to usize) to ptr[Widget]
+    (deref w).kind = String.make(kind)
+    (deref w).key = String.make("" to cstr)
+    (deref w).internal_id = id_from_addr(w to usize)
+    (deref w).css_class = String.make("" to cstr)
+    (deref w).props = Dict[String, String]()
+    (deref w).children = List[ptr[Widget]]()
+    (deref w).build_kind = 0 to i32
+    return w
+
+
+// Unique id used as the reconciliation map key (Key.value or the uuid).
+fn widget_uid(w as ptr[Widget]) as String:
+    if (deref w).key.len > 0 to usize:
+        return (deref w).key
+    return (deref w).internal_id
+
+
+fn widget_with_key(w as ptr[Widget], k as Key) as ptr[Widget]:
+    (deref w).key = String.make((deref k).value.data to cstr)
+    return w
+
+
+fn widget_child(w as ptr[Widget], c as ptr[Widget]) as ptr[Widget]:
+    (deref w).children.append(c)
+    return w
+
+
+fn widget_prop(w as ptr[Widget], name as String, val as String) as ptr[Widget]:
+    (deref w).props[name] = String.make(val.data to cstr)
+    return w
+
+
+fn widget_class(w as ptr[Widget], cls as String) as ptr[Widget]:
+    (deref w).css_class = String.make(cls.data to cstr)
+    return w
+
+
+// ── HTML stub generation (moved from render.nz to break the
+// reconciler <-> render import cycle) ──
+fn html_escape(s as String) as String:
+    let sb as StringBuilder = StringBuilder.make()
+    var i as i64 = 0 to i64
+    while i < s.len:
+        let c as u8 = s.data[i]
+        if c == 38 to u8:
+            sb.append("&amp;" to cstr)
+        elif c == 60 to u8:
+            sb.append("&lt;" to cstr)
+        elif c == 62 to u8:
+            sb.append("&gt;" to cstr)
+        elif c == 34 to u8:
+            sb.append("&quot;" to cstr)
+        elif c == 39 to u8:
+            sb.append("&#39;" to cstr)
+        else:
+            sb.append_char(c)
+        i = i + 1 to i64
+    return sb.to_string()
+
+
+fn camel_to_kebab(k as String) as String:
+    let sb as StringBuilder = StringBuilder.make()
+    var i as i64 = 0 to i64
+    while i < k.len:
+        let c as u8 = k.data[i]
+        if c == 95 to u8:
+            sb.append_char(45 to u8)
+        elif c >= 65 to u8 and c <= 90 to u8:
+            if i > 0 to i64:
+                sb.append_char(45 to u8)
+            sb.append_char(c + 32 to u8)
+        else:
+            sb.append_char(c)
+        i = i + 1 to i64
+    return sb.to_string()
+
+
+fn tag_for(kind as cstr) as String:
+    if str_eq(kind, "Text" to cstr):
+        return String.make("p" to cstr)
+    if str_eq(kind, "Image" to cstr):
+        return String.make("img" to cstr)
+    if str_eq(kind, "Icon" to cstr):
+        return String.make("i" to cstr)
+    if str_eq(kind, "ElevatedButton" to cstr):
+        return String.make("button" to cstr)
+    if str_eq(kind, "TextButton" to cstr):
+        return String.make("button" to cstr)
+    if str_eq(kind, "IconButton" to cstr):
+        return String.make("button" to cstr)
+    return String.make("div" to cstr)
+
+
+fn is_void_tag(kind as cstr) as bool:
+    if str_eq(kind, "Image" to cstr):
+        return True
+    return False
+
+
+// The {{children}} placeholder is replaced by the serializer; patches
+// carry the stub with the placeholder stripped (like the Python).
+fn generate_html_stub(w as ptr[Widget], html_id as String) as String:
+    let kind as String = (deref w).kind
+    let props as Dict[String, String] = (deref w).props
+    let tag as String = tag_for((deref w).kind.data to cstr)
+    let sb as StringBuilder = StringBuilder.make()
+    sb.append("<" to cstr)
+    sb.append(tag.data to cstr)
+    sb.append(" id=\"" to cstr)
+    sb.append(html_id.data to cstr)
+    sb.append("\" class=\"" to cstr)
+    sb.append((deref w).css_class.data to cstr)
+    sb.append("\" data-key=\"" to cstr)
+    sb.append(widget_uid(w).data to cstr)
+    sb.append("\"" to cstr)
+
+    // collect inline styles into ONE style attribute (like the Python):
+    // props.style (camelCase keys) + kind-specific sizing
+    var styles as StringBuilder = StringBuilder.make()
+    if props.has(String.make("style" to cstr)):
+        let style_str as String = props[String.make("style" to cstr)]
+        var i as i64 = 0 to i64
+        var in_key as bool = True
+        while i < style_str.len:
+            let c as u8 = style_str.data[i]
+            if c == 58 to u8:
+                in_key = False
+            elif c == 59 to u8:
+                in_key = True
+            if in_key and c >= 65 to u8 and c <= 90 to u8:
+                styles.append_char(45 to u8)
+                styles.append_char(c + 32 to u8)
+            elif in_key and c == 95 to u8:
+                styles.append_char(45 to u8)
+            else:
+                styles.append_char(c)
+            i = i + 1 to i64
+    if str_eq(kind, "SizedBox" to cstr):
+        if props.has(String.make("width" to cstr)):
+            styles.append("width:" to cstr)
+            styles.append(props[String.make("width" to cstr)].data to cstr)
+            styles.append("px;" to cstr)
+        if props.has(String.make("height" to cstr)):
+            styles.append("height:" to cstr)
+            styles.append(props[String.make("height" to cstr)].data to cstr)
+            styles.append("px;" to cstr)
+    if str_eq(kind, "Divider" to cstr):
+        if props.has(String.make("height" to cstr)):
+            styles.append("height:" to cstr)
+            styles.append(props[String.make("height" to cstr)].data to cstr)
+            styles.append("px;" to cstr)
+        if props.has(String.make("color" to cstr)):
+            styles.append("background-color:" to cstr)
+            styles.append(props[String.make("color" to cstr)].data to cstr)
+            styles.append(";" to cstr)
+    if styles.len > 0 to usize:
+        sb.append(" style=\"" to cstr)
+        sb.append(styles.to_string().data to cstr)
+        sb.append("\"" to cstr)
+    if props.has(String.make("src" to cstr)):
+        sb.append(" src=\"" to cstr)
+        sb.append(html_escape(props[String.make("src" to cstr)]).data to cstr)
+        sb.append("\" alt=\"\"" to cstr)
+    if props.has(String.make("tooltip" to cstr)):
+        sb.append(" title=\"" to cstr)
+        sb.append(html_escape(props[String.make("tooltip" to cstr)]).data to cstr)
+        sb.append("\"" to cstr)
+    // event handlers
+    if props.has(String.make("onPressedName" to cstr)) and props[String.make("onPressedName" to cstr)].len > 0 to usize:
+        let cb as String = props[String.make("onPressedName" to cstr)]
+        sb.append(" onclick=\"handleClick('" to cstr)
+        sb.append(html_escape(cb).data to cstr)
+        sb.append("')\"" to cstr)
+    elif props.has(String.make("onTapName" to cstr)) and props[String.make("onTapName" to cstr)].len > 0 to usize:
+        let cb as String = props[String.make("onTapName" to cstr)]
+        sb.append(" onclick=\"handleClick('" to cstr)
+        sb.append(html_escape(cb).data to cstr)
+        sb.append("')\"" to cstr)
+    sb.append(">" to cstr)
+
+    // inner content
+    if str_eq(kind, "Text" to cstr) or str_eq(kind, "ElevatedButton" to cstr) or str_eq(kind, "TextButton" to cstr):
+        if props.has(String.make("data" to cstr)):
+            sb.append(html_escape(props[String.make("data" to cstr)]).data to cstr)
+    if not is_void_tag((deref w).kind.data to cstr):
+        sb.append("{{children}}" to cstr)
+        sb.append("</" to cstr)
+        sb.append(tag.data to cstr)
+        sb.append(">" to cstr)
+    return sb.to_string()
+
+

@@ -1,0 +1,69 @@
+# pythra-mantiq
+
+A **vertical-slice transpile** of the [PyThra](https://github.com/user/pythra-toolkit)
+declarative GUI toolkit (Python, ~50k LOC) into **Mantiq**, the systems language from
+the nizam-lang project. This is not an automatic transpilation — it is a hand-port of
+the core UI model, demonstrating that Mantiq can host a real reconciler-based UI
+framework as a stepping stone toward a JIT/hot-reload UI story.
+
+## What is ported
+
+| PyThra (Python) | pythra-mantiq (Mantiq) | Notes |
+|---|---|---|
+| `base.py` (Widget, Key) | `src/widget.nz` | Widget struct, uid/key model, HTML stub + escaping |
+| `widgets.py` (starter set) | `src/widgets.nz` | Text, Container, Column, Row, ElevatedButton, … |
+| `state.py` (State) | `src/state.nz` | State base with framework back-pointer |
+| `reconciler.py` (1162 LOC) | `src/reconciler.nz` | INSERT / UPDATE / REMOVE / MOVE diffing, html-id registry |
+| HTML document serializer | `src/render.nz` | rendered-map → HTML document |
+| Framework / mount / setState | `src/framework.nz` | render loop, state attachment |
+| counter demo app | `src/counter.nz`, `src/demo.nz` | counter + keyed list; exercises all patch kinds |
+
+### Architecture decisions forced by Mantiq (current compiler)
+
+- **No fn-typed struct fields** (they mis-type on assignment), so widget build hooks
+  are `build_kind` integer tags dispatched by the framework instead of function
+  pointers.
+- **Internal ids derive from allocation addresses** (the leak-mode allocator never
+  reuses memory), avoiding module-level mutable pointer globals.
+- No import cycles between modules (the frontend hangs); `generate_html_stub` lives
+  in `widget.nz` for that reason.
+- String literals passed to `String`-typed free-fn params arrive as raw `cstr`, so
+  hot params like `patch_new(action as cstr, …)` take `cstr` explicitly.
+
+## Reconciliation semantics (verified by `src/demo.nz`)
+
+```
+initial render   → 7× INSERT            (whole tree)
+increment count  → 1× UPDATE            (only the changed counter Text)
+append item      → 1× INSERT            (delta only)
+remove item      → 1× REMOVE            (keyed by content → stable siblings)
+swap items       → 1× MOVE              (alpha moves before gamma)
+```
+
+The DOM is stable across rebuilds: each widget carries a `Key` (or derives a unique
+id from its allocation address), so rebuilt widgets with matching keys keep their
+`html_id` and only real differences become patches.
+
+## Build & run
+
+Needs a Mantiq toolchain (`nizam build`) — developed against mantiq `0.3.0`:
+
+```sh
+nizam build src/demo.nz -o /tmp/pythra-demo --lib-dir ../mantiq
+/tmp/pythra-demo            # prints patches + HTML, writes /tmp/pythra-demo.html
+```
+
+The demo also writes `/tmp/pythra-demo.html` — open it in a browser to see the
+rendered counter (button `onclick` wiring is emitted but inert without the
+JS bridge, which is out of scope for the slice).
+
+## Status
+
+- [x] Widget/Key/uid model, props dicts, children lists
+- [x] Reconciler: INSERT / UPDATE / REMOVE / MOVE with key matching + dedupe
+- [x] HTML stub generation with style/escape handling
+- [x] Document serializer from the rendered map
+- [x] Counter demo exercising all patch kinds
+- [ ] JS event bridge (onclick → setState round-trip)
+- [ ] Styles (PyThra `styles.py` → inline CSS subset)
+- [ ] Stateful subtrees with per-branch state (single global State for now)

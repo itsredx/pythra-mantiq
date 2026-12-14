@@ -1,0 +1,100 @@
+// pythra-mantiq — demo: counter + list reconciliation.
+// Build: nizam build src/demo.nz -o /tmp/pythra-demo --lib-dir ../mantiq
+// Run:   /tmp/pythra-demo
+
+
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String, StringBuilder
+
+from counter import CounterState
+from framework import Framework, framework_attach_state, framework_document, framework_new, framework_render, framework_setState
+from reconciler import Patch, ReconciliationResult
+from state import State, state_new
+from widget import Widget
+from widgets import stateful
+
+
+fn show_patches(tag as String, result as ptr[ReconciliationResult]):
+    printf("\n── %s ──\n", tag)
+    var i as i64 = 0 to i64
+    if (deref result).patches.length() == 0 to i64:
+        printf("  (no patches)\n")
+    while i < (deref result).patches.length():
+        let p as ptr[Patch] = (deref result).patches[i]
+        printf("  %s %s", (deref p).action.data, (deref p).html_id.data)
+        if (deref p).parent_html_id.len > 0 to usize:
+            printf(" parent=%s", (deref p).parent_html_id.data)
+        if (deref p).before_id.len > 0 to usize:
+            printf(" before=%s", (deref p).before_id.data)
+        printf("\n")
+        i = i + 1 to i64
+
+
+fn main():
+    // --- state init ---
+    let data as ptr[CounterState] = make[CounterState](1 to usize) to ptr[CounterState]
+    (deref data).count = 0 to i64
+    (deref data).items = List[String]()
+    (deref data).items.append(String.make("alpha" to cstr))
+    (deref data).items.append(String.make("beta" to cstr))
+    (deref data).items.append(String.make("gamma" to cstr))
+    let g_state as ptr[State] = state_new()
+    (deref g_state).data = data to ptr
+
+    let root as ptr[Widget] = stateful()
+    (deref root).build_kind = 1 to i32
+
+    let f as ptr[Framework] = framework_new(root)
+    framework_attach_state(f, root, g_state)
+
+    // --- initial render ---
+    var r1 as ReconciliationResult = framework_render(f)
+    show_patches("initial render", ref r1)
+    printf("\nHTML:\n%s\n", framework_document(f).data)
+
+    // --- increment: only the counter text should UPDATE ---
+    (deref data).count = 1 to i64
+    var r2 as ReconciliationResult = framework_setState(f)
+    show_patches("after increment", ref r2)
+    printf("\nHTML:\n%s\n", framework_document(f).data)
+
+    // --- append: INSERT for the new item ---
+    (deref data).items.append(String.make("delta" to cstr))
+    var r3 as ReconciliationResult = framework_setState(f)
+    show_patches("after append(delta)", ref r3)
+
+    // --- remove: REMOVE for beta (List has no pop_index; rebuild without it) ---
+    let kept as List[String] = List[String]()
+    var ki as i64 = 0 to i64
+    while ki < (deref data).items.length():
+        if ki != 1 to i64:
+            kept.append((deref data).items[ki])
+        ki = ki + 1 to i64
+    (deref data).items = kept
+    var r4 as ReconciliationResult = framework_setState(f)
+    show_patches("after remove(beta)", ref r4)
+    printf("\nHTML:\n%s\n", framework_document(f).data)
+
+    // --- reorder: MOVE patches ---
+    let tmp as String = (deref data).items[0]
+    (deref data).items[0] = (deref data).items[1]
+    (deref data).items[1] = tmp
+    var r5 as ReconciliationResult = framework_setState(f)
+    show_patches("after swap(0,1)", ref r5)
+    printf("\nHTML:\n%s\n", framework_document(f).data)
+
+    // --- write the final document for browser preview ---
+    extern fn fopen(path as cstr, mode as cstr) as ptr[u8]
+    extern fn fwrite(buf as ptr[u8], size as usize, n as usize, f as ptr[u8]) as usize
+    extern fn fclose(f as ptr[u8]) as i32
+    let page as StringBuilder = StringBuilder.make()
+    page.append("<!doctype html><html><head><meta charset=\"utf-8\"><title>pythra-mantiq counter</title></head><body>")
+    page.append(framework_document(f).data)
+    page.append("</body></html>\n")
+    let out as String = page.to_string()
+    let fp as ptr[u8] = fopen("/tmp/pythra-demo.html", "w" to cstr)
+    if fp != None to ptr[u8]:
+        let _n as usize = fwrite(out.data, 1 to usize, out.len, fp)
+        let _c as i32 = fclose(fp)
+        printf("\nwrote /tmp/pythra-demo.html (%ld bytes)\n", out.len)

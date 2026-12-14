@@ -1,0 +1,46 @@
+// pythra-mantiq — the demo counter app (build_kind == 1).
+// The app-level wiring a real app would get from createState().
+
+
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String, StringBuilder
+
+from state import State, state_new
+from widget import Key, Widget, key_new, widget_child, widget_with_key
+from widgets import column, elevated_button, row, text
+
+
+struct CounterState:
+    public var count as i64
+    public var items as List[String]
+
+
+
+
+fn counter_build(s as ptr[State]) as ptr[Widget]:
+    let d as ptr[CounterState] = (deref s).data to ptr[CounterState]
+    let col as ptr[Widget] = widget_with_key(column(), key_new(String.make("col" to cstr)))
+    let title_sb as StringBuilder = StringBuilder.make()
+    title_sb.append("Counter: ")
+    extern fn sprintf(str as ptr[u8], format as cstr, ...) as i32
+    let buf as ptr[u8] = make[u8](24 to usize) to ptr[u8]
+    let _ as i32 = sprintf(buf, "%ld" to cstr, (deref d).count)
+    title_sb.append(buf to cstr)
+    widget_child(col, widget_with_key(text(title_sb.to_string()), key_new(String.make("count-text" to cstr))))
+    widget_child(col, widget_with_key(elevated_button(String.make("Increment" to cstr), String.make("on_increment" to cstr)), key_new(String.make("btn" to cstr))))
+    let r as ptr[Widget] = widget_with_key(row(), key_new(String.make("items-row" to cstr)))
+    var i as i64 = 0 to i64
+    while i < (deref d).items.length():
+        // key items by CONTENT so append/remove/swap diff stably
+        let ksb as StringBuilder = StringBuilder.make()
+        ksb.append("item-" )
+        ksb.append((deref d).items[i].data to cstr)
+        widget_child(r, widget_with_key(text((deref d).items[i]), key_new(ksb.to_string())))
+        i = i + 1 to i64
+    widget_child(col, r)
+    return col
+
+
+fn counter_root_build(s as ptr[State]) as ptr[Widget]:
+    return counter_build(s)

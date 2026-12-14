@@ -1,0 +1,81 @@
+// pythra-mantiq — starter widget set (subset of pythra/widgets.py).
+// Each constructor returns a Widget with its kind + render-safe props.
+
+
+from widget import Key, Widget, widget_child, widget_class, widget_new, widget_prop, widget_with_key
+
+
+fn text(data as String) as ptr[Widget]:
+    let w as ptr[Widget] = widget_new("Text" to cstr)
+    (deref w).props["data"] = String.make(data.data to cstr)
+    return w
+
+
+fn text_styled(data as String, style as String) as ptr[Widget]:
+    let w as ptr[Widget] = text(data)
+    (deref w).props["style"] = String.make(style.data to cstr)
+    return w
+
+
+fn container() as ptr[Widget]:
+    return widget_new("Container" to cstr)
+
+
+fn column() as ptr[Widget]:
+    return widget_new("Column" to cstr)
+
+
+fn row() as ptr[Widget]:
+    return widget_new("Row" to cstr)
+
+
+fn sized_box(width as String, height as String) as ptr[Widget]:
+    let w as ptr[Widget] = widget_new("SizedBox" to cstr)
+    if width.len > 0 to usize:
+        (deref w).props["width"] = String.make(width.data to cstr)
+    if height.len > 0 to usize:
+        (deref w).props["height"] = String.make(height.data to cstr)
+    return w
+
+
+fn divider(color as String) as ptr[Widget]:
+    let w as ptr[Widget] = widget_new("Divider" to cstr)
+    (deref w).props["color"] = String.make(color.data to cstr)
+    (deref w).props["height"] = String.make("1" to cstr)
+    return w
+
+
+fn image(src as String) as ptr[Widget]:
+    let w as ptr[Widget] = widget_new("Image" to cstr)
+    (deref w).props["src"] = String.make(src.data to cstr)
+    return w
+
+
+// ElevatedButton: onPressedName is the callback registry name used by
+// the JS side; onPressedArgs stays a JSON-ish list string ("[]" = none).
+fn elevated_button(label as String, on_pressed_name as String) as ptr[Widget]:
+    let w as ptr[Widget] = widget_new("ElevatedButton" to cstr)
+    (deref w).props["data"] = String.make(label.data to cstr)
+    (deref w).props["onPressedName"] = String.make(on_pressed_name.data to cstr)
+    (deref w).props["onPressedArgs"] = String.make("[]" to cstr)
+    (deref w).props["enabled"] = String.make("true" to cstr)
+    return w
+
+
+fn text_button(label as String, on_pressed_name as String) as ptr[Widget]:
+    let w as ptr[Widget] = elevated_button(label, on_pressed_name)
+    (deref w).kind = String.make("TextButton" to cstr)
+    return w
+
+
+fn spacer() as ptr[Widget]:
+    return widget_new("Spacer" to cstr)
+
+
+// Composable wrappers (no DOM node of their own).
+fn stateless() as ptr[Widget]:
+    return widget_new("StatelessWidget" to cstr)
+
+
+fn stateful() as ptr[Widget]:
+    return widget_new("StatefulWidget" to cstr)

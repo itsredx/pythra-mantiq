@@ -1,0 +1,353 @@
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String, StringBuilder
+// pythra-mantiq — Reconciler (port of pythra/reconciler.py).
+//
+// Compares a new widget tree with the previous rendered map and emits
+// INSERT / REMOVE / UPDATE / MOVE / REPLACE patches. Non-renderable
+// hosts (StatefulWidget/StatelessWidget/Virtual*) render children into
+// the same parent DOM node.
+
+
+from widget import generate_html_stub
+from state import State
+from widget import Widget, is_composable, str_eq, widget_uid
+
+
+struct Patch:
+    public var action as String // INSERT/REMOVE/UPDATE/MOVE/REPLACE
+    public var html_id as String
+    public var props as Dict[String, String]
+    public var old_props as Dict[String, String]
+    public var html as String // INSERT / REPLACE stub
+    public var parent_html_id as String // INSERT / MOVE
+    public var before_id as String // INSERT / MOVE ("" = append/end)
+    public var old_shared_class as String
+
+
+struct RenderedNode:
+    public var html_id as String
+    public var widget_type as String
+    public var key as String // Widget.key ("" when unset)
+    public var uid as String
+    public var widget as ptr[Widget]
+    public var props as Dict[String, String]
+    public var parent_html_id as String
+    public var parent_key as String
+    public var children_keys as List[String]
+    public var state as ptr // attached State* when stateful
+    public var has_state as bool
+
+
+struct ReconciliationResult:
+    public var patches as List[ptr[Patch]]
+    public var new_rendered_map as Dict[String, ptr[RenderedNode]]
+    public var removed_ids as Dict[String, bool] // html_ids already REMOVEd (dedupe)
+
+
+fn patch_new(action as cstr, html_id as String) as ptr[Patch]:
+    let p as ptr[Patch] = make[Patch](1 to usize) to ptr[Patch]
+    (deref p).action = String.make(action)
+    (deref p).html_id = String.make(html_id.data to cstr)
+    (deref p).props = Dict[String, String]()
+    (deref p).old_props = Dict[String, String]()
+    (deref p).html = String.make("" to cstr)
+    (deref p).parent_html_id = String.make("" to cstr)
+    (deref p).before_id = String.make("" to cstr)
+    (deref p).old_shared_class = String.make("" to cstr)
+    return p
+
+
+fn result_new() as ReconciliationResult:
+    var r as ReconciliationResult = ReconciliationResult()
+    (deref r).patches = List[ptr[Patch]]()
+    (deref r).new_rendered_map = Dict[String, ptr[RenderedNode]]()
+    (deref r).removed_ids = Dict[String, bool]()
+    return r
+
+
+fn node_new(
+    w as ptr[Widget],
+    html_id as String,
+    parent_html_id as String,
+    parent_key as String,
+) as ptr[RenderedNode]:
+    let n as ptr[RenderedNode] = make[RenderedNode](1 to usize) to ptr[RenderedNode]
+    (deref n).html_id = String.make(html_id.data to cstr)
+    (deref n).widget_type = String.make((deref w).kind.data to cstr)
+    (deref n).key = String.make((deref w).key.data to cstr)
+    (deref n).uid = widget_uid(w)
+    (deref n).widget = w
+    (deref n).props = (deref w).props
+    (deref n).parent_html_id = String.make(parent_html_id.data to cstr)
+    (deref n).parent_key = String.make(parent_key.data to cstr)
+    (deref n).children_keys = List[String]()
+    (deref n).state = None to ptr
+    (deref n).has_state = False
+    var i as i64 = 0 to i64
+    while i < (deref w).children.length():
+        (deref n).children_keys.append(widget_uid((deref w).children[i]))
+        i = i + 1 to i64
+    return n
+
+
+fn next_fw_id(id_gen as ptr[i64]) as String:
+    (deref id_gen) = (deref id_gen) +1 to i64
+    let sb as StringBuilder = StringBuilder.make()
+    sb.append("fw_id_")
+    extern fn sprintf(str as ptr[u8], format as cstr, ...) as i32
+    let buf as ptr[u8] = make[u8](24 to usize) to ptr[u8]
+    let _ as i32 = sprintf(buf, "%ld" to cstr, (deref id_gen))
+    sb.append(buf to cstr)
+    let out as String = sb.to_string()
+    return out
+
+
+// --- _diff_props ------------------------------------------------------
+// Compares two prop dicts (function-ish keys ignored, like the Python).
+fn diff_props_count(old_p as Dict[String, String], new_p as Dict[String, String]) as i64:
+    var changes as i64 = 0 to i64
+    let new_keys as List[String] = (deref new_p).keys()
+    var i as i64 = 0 to i64
+    while i < new_keys.length():
+        let k as String = new_keys[i]
+        if not prop_ignored(k):
+            if not (deref old_p).has(k):
+                changes = changes + 1 to i64
+            elif not str_eq((deref old_p)[k].data to cstr, (deref new_p)[k].data to cstr):
+                changes = changes + 1 to i64
+        i = i + 1 to i64
+    let old_keys as List[String] = (deref old_p).keys()
+    var j as i64 = 0 to i64
+    while j < old_keys.length():
+        let ok as String = old_keys[j]
+        if not prop_ignored(ok) and not (deref new_p).has(ok):
+            changes = changes + 1 to i64
+        j = j + 1 to i64
+    return changes
+
+
+fn prop_ignored(k as String) as bool:
+    if str_eq(k.data to cstr, "widget_instance" to cstr):
+        return True
+    if str_eq(k.data to cstr, "itemBuilder" to cstr):
+        return True
+    if str_eq(k.data to cstr, "onChanged" to cstr):
+        return True
+    if str_eq(k.data to cstr, "onPressed" to cstr):
+        return True
+    if str_eq(k.data to cstr, "onTap" to cstr):
+        return True
+    if str_eq(k.data to cstr, "onDrag" to cstr):
+        return True
+    return False
+
+
+// --- _insert_node_recursive -------------------------------------------
+fn insert_node(
+    w as ptr[Widget],
+    parent_html_id as String,
+    parent_key as String,
+    result as ptr[ReconciliationResult],
+    id_gen as ptr[i64],
+    before_id as String,
+    suppress_self_patch as bool,
+    forced_html_id as String,
+):
+    if w == None to ptr[Widget]:
+        return
+    var html_id as String = forced_html_id
+    if html_id.len == 0 to usize:
+        html_id = next_fw_id(id_gen)
+    let n as ptr[RenderedNode] = node_new(w, html_id, parent_html_id, parent_key)
+    (deref result).new_rendered_map[(deref n).uid] = n
+    if not is_composable((deref w).kind.data to cstr) and not suppress_self_patch:
+        let p as ptr[Patch] = patch_new("INSERT" to cstr, html_id)
+        (deref p).html = generate_html_stub(w, html_id)
+        (deref p).parent_html_id = String.make(parent_html_id.data to cstr)
+        (deref p).before_id = String.make(before_id.data to cstr)
+        (deref p).props = (deref w).props
+        (deref result).patches.append(p)
+    var i as i64 = 0 to i64
+    while i < (deref w).children.length():
+        let child as ptr[Widget] = (deref w).children[i]
+        var child_parent as String = html_id
+        if is_composable((deref w).kind.data to cstr):
+            child_parent = parent_html_id
+        insert_node(child, child_parent, (deref n).uid, result, id_gen, String.make("" to cstr), False, String.make("" to cstr))
+        i = i + 1 to i64
+
+
+// --- _replace_node ----------------------------------------------------
+fn replace_node(
+    w as ptr[Widget],
+    old_data as ptr[RenderedNode],
+    parent_html_id as String,
+    parent_key as String,
+    result as ptr[ReconciliationResult],
+    id_gen as ptr[i64],
+):
+    if not is_composable((deref w).kind.data to cstr):
+        let p as ptr[Patch] = patch_new("REPLACE" to cstr, (deref old_data).html_id)
+        (deref p).html = generate_html_stub(w, (deref old_data).html_id)
+        (deref p).props = (deref w).props
+        (deref result).patches.append(p)
+    insert_node(w, parent_html_id, parent_key, result, id_gen, String.make("" to cstr), True, (deref old_data).html_id)
+
+
+// --- _diff_node_recursive ---------------------------------------------
+fn diff_node(
+    old_key as String,
+    w as ptr[Widget],
+    parent_html_id as String,
+    parent_key as String,
+    result as ptr[ReconciliationResult],
+    prev as ptr[Dict[String, ptr[RenderedNode]]],
+    id_gen as ptr[i64],
+):
+    if w == None to ptr[Widget]:
+        return
+    let new_uid as String = widget_uid(w)
+    if not (deref prev).has(old_key):
+        insert_node(w, parent_html_id, parent_key, result, id_gen, String.make("" to cstr), False, String.make("" to cstr))
+        return
+    let old_data as ptr[RenderedNode] = (deref prev)[old_key]
+    // replace when the widget TYPE changed or the Key changed (ports
+    // pythra's `old_type != new_type or old_key != new_key` check).
+    if not str_eq((deref old_data).widget_type.data to cstr, (deref w).kind.data to cstr) or not str_eq((deref w).key.data to cstr, (deref old_data).key.data to cstr):
+        replace_node(w, old_data, parent_html_id, parent_key, result, id_gen)
+        return
+    // UPDATE path
+    let html_id as String = (deref old_data).html_id
+    if not is_composable((deref w).kind.data to cstr):
+        let changes as i64 = diff_props_count((deref old_data).props, (deref w).props)
+        if changes > 0 to i64:
+            let p as ptr[Patch] = patch_new("UPDATE" to cstr, html_id)
+            (deref p).props = (deref w).props
+            (deref p).old_props = (deref old_data).props
+            if (deref w).props
+                .has(String.make("css_class" to cstr)) and (deref old_data).props
+                .has(String.make("css_class" to cstr)):
+                (deref p).old_shared_class = (deref old_data).props[String.make("css_class" to cstr)]
+            (deref result).patches.append(p)
+    let n as ptr[RenderedNode] = node_new(w, html_id, parent_html_id, parent_key)
+    (deref result).new_rendered_map[(deref n).uid] = n
+    var child_parent as String = html_id
+    if is_composable((deref w).kind.data to cstr):
+        child_parent = parent_html_id
+    diff_children((deref old_data).children_keys, w, child_parent, new_uid, result, prev, id_gen)
+
+
+// --- _diff_children_recursive ------------------------------------------
+fn diff_children(
+    old_keys as List[String],
+    w as ptr[Widget],
+    parent_html_id as String,
+    parent_key as String,
+    result as ptr[ReconciliationResult],
+    prev as ptr[Dict[String, ptr[RenderedNode]]],
+    id_gen as ptr[i64],
+):
+    // removals: old child uids not among the new children
+    var new_set as Dict[String, bool] = Dict[String, bool]()
+    var i as i64 = 0 to i64
+    while i < (deref w).children.length():
+        new_set[widget_uid((deref w).children[i])] = True
+        i = i + 1 to i64
+    var oi as i64 = 0 to i64
+    while oi < old_keys.length():
+        let ok as String = old_keys[oi]
+        if not (deref new_set).has(ok) and (deref prev).has(ok):
+            let od as ptr[RenderedNode] = (deref prev)[ok]
+            if not (deref result).removed_ids.has((deref od).html_id):
+                (deref result).removed_ids[(deref od).html_id] = True
+                let p as ptr[Patch] = patch_new("REMOVE" to cstr, (deref od).html_id)
+                (deref result).patches.append(p)
+        oi = oi + 1 to i64
+    // updates / inserts / moves
+    var last_placed_old_idx as i64 = -1 to i64
+    var ni as i64 = 0 to i64
+    while ni < (deref w).children.length():
+        let child as ptr[Widget] = (deref w).children[ni]
+        let uid as String = widget_uid(child)
+        if (deref prev).has(uid):
+            diff_node(uid, child, parent_html_id, parent_key, result, prev, id_gen)
+            // move detection: old index went backwards
+            var old_idx as i64 = -1 to i64
+            var k as i64 = 0 to i64
+            while k < old_keys.length():
+                if str_eq(old_keys[k].data to cstr, uid.data to cstr):
+                    old_idx = k
+                k = k + 1 to i64
+            if old_idx >= 0 to i64 and old_idx < last_placed_old_idx:
+                if (deref result).new_rendered_map.has(uid):
+                    let mid as String = (deref (deref result).new_rendered_map[uid]).html_id
+                    let p as ptr[Patch] = patch_new("MOVE" to cstr, mid)
+                    (deref p).parent_html_id = String.make(parent_html_id.data to cstr)
+                    (deref p).before_id = next_stable_html_id(ni + 1 to i64, w, old_keys, result)
+                    (deref result).patches.append(p)
+            if old_idx > last_placed_old_idx:
+                last_placed_old_idx = old_idx
+        else:
+            let before_id as String = next_stable_html_id(ni + 1 to i64, w, old_keys, result)
+            insert_node(child, parent_html_id, parent_key, result, id_gen, before_id, False, String.make("" to cstr))
+        ni = ni + 1 to i64
+
+
+// --- _find_next_stable_html_id ----------------------------------------
+fn next_stable_html_id(
+    start as i64,
+    w as ptr[Widget],
+    old_keys as List[String],
+    result as ptr[ReconciliationResult],
+) as String:
+    var j as i64 = start
+    while j < (deref w).children.length():
+        let uid as String = widget_uid((deref w).children[j])
+        var is_old as bool = False
+        var k as i64 = 0 to i64
+        while k < old_keys.length():
+            if str_eq(old_keys[k].data to cstr, uid.data to cstr):
+                is_old = True
+            k = k + 1 to i64
+        if is_old and (deref result).new_rendered_map.has(uid):
+            return (deref (deref result).new_rendered_map[uid]).html_id
+        j = j + 1 to i64
+    return String.make("" to cstr)
+
+
+// --- reconcile ---------------------------------------------------------
+fn reconcile(
+    prev as ptr[Dict[String, ptr[RenderedNode]]],
+    new_root as ptr[Widget],
+    parent_html_id as String,
+    id_gen as ptr[i64],
+) as ReconciliationResult:
+    var result as ReconciliationResult = result_new()
+    // find the old root key: node whose parent_html_id matches and parent_key is empty
+    var old_root_key as String = String.make("" to cstr)
+    let keys as List[String] = (deref prev).keys()
+    var i as i64 = 0 to i64
+    while i < keys.length():
+        let k as String = keys[i]
+        let nd as ptr[RenderedNode] = (deref prev)[k]
+        if str_eq((deref nd).parent_html_id.data to cstr, parent_html_id.data to cstr) and (deref nd).parent_key.len == 0 to usize:
+            old_root_key = k
+            break
+        i = i + 1 to i64
+    // result is a LOCAL struct — pass its ADDRESS so diff_node and the
+    // insert path append to the original (passing the struct itself hands
+    // diff_node a pointer to a copy and the appends are lost).
+    diff_node(old_root_key, new_root, parent_html_id, String.make("" to cstr), ref result, prev, id_gen)
+    // full reconciliation: anything left in prev but not in the new map is removed
+    var j as i64 = 0 to i64
+    while j < keys.length():
+        let ok as String = keys[j]
+        if not (deref result).new_rendered_map.has(ok):
+            let od as ptr[RenderedNode] = (deref prev)[ok]
+            if not (deref result).removed_ids.has((deref od).html_id):
+                (deref result).removed_ids[(deref od).html_id] = True
+                let p as ptr[Patch] = patch_new("REMOVE" to cstr, (deref od).html_id)
+                (deref result).patches.append(p)
+        j = j + 1 to i64
+    return result

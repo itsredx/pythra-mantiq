@@ -1,0 +1,32 @@
+// pythra-mantiq — State management (subset of pythra/state.py).
+// No fn-typed fields: the framework pointer is a raw ptr, and the
+// build hook is dispatched by build_kind in counter.nz / framework.nz.
+
+
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String
+
+from widget import Widget
+
+
+struct State:
+    public var widget as ptr[Widget]
+    public var framework as ptr // raw Framework* (set at attach)
+    public var dirty as bool
+    public var build_kind as i32
+    public var data as ptr           // app data (CounterState*, raw)
+
+
+fn state_new() as ptr[State]:
+    let s as ptr[State] = make[State](1 to usize) to ptr[State]
+    (deref s).widget = None to ptr[Widget]
+    (deref s).framework = None to ptr
+    (deref s).dirty = True
+    (deref s).build_kind = 0 to i32
+    (deref s).data = None to ptr
+    return s
+
+
+fn state_set_dirty(s as ptr[State]):
+    (deref s).dirty = True

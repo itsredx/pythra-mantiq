@@ -1,0 +1,49 @@
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String, StringBuilder
+// pythra-mantiq — HTML stub generation + document serializer.
+// Port of Reconciler._generate_html_stub: tag map, inline styles
+// (camelCase -> kebab-case), event handlers, escaped text content.
+
+
+from reconciler import RenderedNode
+from widget import Widget, str_eq, widget_uid, generate_html_stub
+
+
+// Serialize a rendered map back into a document string.
+fn document_from_map(m as ptr[Dict[String, ptr[RenderedNode]]], root_uid as String) as String:
+    return serialize_node(m, root_uid)
+
+
+// Prefix comparison (the placeholder is followed by </tag>, so a full
+// strcmp would never match).
+fn str_prefix(a as cstr, b as cstr, n as usize) as bool:
+    extern fn strncmp(s1 as cstr, s2 as cstr, n as usize) as i32
+    if strncmp(a, b, n) == 0 to i32:
+        return True
+    return False
+
+
+fn serialize_node(m as ptr[Dict[String, ptr[RenderedNode]]], uid as String) as String:
+    if not (deref m).has(uid):
+        return String.make("" to cstr)
+    let n as ptr[RenderedNode] = (deref m)[uid]
+    let stub as String = generate_html_stub((deref n).widget, (deref n).html_id)
+    var inner as StringBuilder = StringBuilder.make()
+    var i as i64 = 0 to i64
+    while i < (deref n).children_keys.length():
+        let part as String = serialize_node(m, (deref n).children_keys[i])
+        inner.append(part.data to cstr)
+        i = i + 1 to i64
+    let kids as String = inner.to_string()
+    // replace the {{children}} placeholder with the serialized children
+    let out as StringBuilder = StringBuilder.make()
+    var j as i64 = 0 to i64
+    while j < stub.len:
+        if j + 12 to i64 <= stub.len and str_prefix((stub.data to usize + j) to cstr, "{{children}}" to cstr, 12 to usize):
+            out.append(kids.data to cstr)
+            j = j + 12 to i64
+        else:
+            out.append_char(stub.data[j])
+            j = j + 1 to i64
+    return out.to_string()

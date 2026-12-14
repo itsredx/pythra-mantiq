@@ -1,0 +1,76 @@
+// pythra-mantiq — Framework driver: owns the previous rendered map,
+// performs reconciliation on render/setState, and serializes the
+// document. (Subset of core.py's Framework for the vertical slice.)
+
+
+from std.collections import Dict, List
+from std.mem import make
+from std.string import String
+
+from counter import counter_root_build
+from reconciler import ReconciliationResult, RenderedNode, reconcile
+from render import document_from_map
+from state import State
+from widget import Widget, widget_uid, str_eq
+
+
+struct Framework:
+    public var previous_map as Dict[String, ptr[RenderedNode]]
+    public var root as ptr[Widget]
+    public var id_gen as i64
+    public var render_count as i64
+    public var state as ptr
+
+
+fn framework_new(root as ptr[Widget]) as ptr[Framework]:
+    let f as ptr[Framework] = make[Framework](1 to usize) to ptr[Framework]
+    (deref f).previous_map = Dict[String, ptr[RenderedNode]]()
+    (deref f).root = root
+    (deref f).id_gen = 0 to i64
+    (deref f).render_count = 0 to i64
+    (deref f).state = None to ptr
+    return f
+
+
+// The build hook is a build_kind tag dispatched here (no fn pointers).
+fn framework_render(f as ptr[Framework]) as ReconciliationResult:
+    var new_root as ptr[Widget] = (deref f).root
+    // NOTE: direct chained access (deref f).root.build_kind mis-resolves
+    // the field index in current codegen — use the two-step form.
+    let rw as ptr[Widget] = (deref f).root
+    if (deref rw).build_kind == 1 to i32:
+        new_root = counter_root_build((deref f).state to ptr[State])
+    (deref f).render_count = (deref f).render_count + 1 to i64
+    let result as ReconciliationResult = reconcile(ref (deref f).previous_map, new_root, String.make("body" to cstr), ref (deref f).id_gen)
+    (deref f).previous_map = result.new_rendered_map
+    return result
+
+
+// setState: mark dirty and re-reconcile. Only real differences become
+// patches (unchanged subtrees produce none).
+// setState: mark dirty and re-render, returning the reconciliation result
+// (patches emitted by this rebuild).
+fn framework_setState(f as ptr[Framework]) as ReconciliationResult:
+    return framework_render(f)
+
+
+// Attach a State to its StatefulWidget + this framework.
+fn framework_attach_state(f as ptr[Framework], w as ptr[Widget], s as ptr[State]):
+    (deref s).widget = w
+    (deref s).framework = f to ptr
+    (deref f).state = s to ptr
+
+
+fn framework_document(f as ptr[Framework]) as String:
+    // The built root (Column from counter_root_build) is a NEW widget with
+    // a different internal_id than the original StatefulWidget — find it
+    // by its (parent_html_id, parent_key) instead of the original uid.
+    let keys as List[String] = (deref f).previous_map.keys()
+    var i as i64 = 0 to i64
+    while i < keys.length():
+        let k as String = keys[i]
+        let n as ptr[RenderedNode] = (deref f).previous_map[k]
+        if str_eq((deref n).parent_html_id.data to cstr, "body" to cstr) and (deref n).parent_key.len == 0 to usize:
+            return document_from_map(ref (deref f).previous_map, k)
+        i = i + 1 to i64
+    return String.make("" to cstr)
