@@ -43,9 +43,10 @@ inheritance with `super().__init__(...)`, f-strings, kwargs ctors.
 | `mtq/widgets.mq` | `Container(Widget)` — first subclass, super chain |
 | `mtq/demo.mq` | Builds a small tree; exercises ctors, super, methods, Dict |
 
-**Toolchain note**: requires nizam master with the ctor-`__init__` fixes
-(mantiq #15/#16) — not in any release yet. Build a compiler from master
-(chain tooling or `nizam build src/main.nz`), then:
+**Toolchain note**: `__init__` auto-invocation + inherited field indices
+(#15/#16) shipped in **nizam v0.3.3**; inherited METHOD calls (#17) need
+nizam master with the `__base_` call-site fallback (next release). Build
+a compiler from master (chain tooling or `nizam build src/main.nz`), then:
 
 ```sh
 LD_LIBRARY_PATH=<mantiq-repo> nizam build mtq/demo.mq -o /tmp/pythra-mtq-demo \
@@ -56,12 +57,12 @@ LD_LIBRARY_PATH=<mantiq-repo> nizam build mtq/demo.mq -o /tmp/pythra-mtq-demo \
 ### Verified working
 - Classes with declared fields; `__init__` auto-invocation (exact-arity ctors)
 - `super().__init__(kwargs)` chains; inherited FIELD access (flattened layout)
+- Inherited METHOD calls on instances (`__base_` static fallback, #17)
 - `__repr__`/dunder methods; f-strings; `print`
 - `Set[str]()` / `Dict[String, String]()` ctors; dict index assignment/read
 - Module-level functions + globals (`set_framework` pattern)
 
 ### Known gaps (mantiq issues)
-- Inherited METHOD calls on instances (#17) — fields work, methods don't yet
 - `Dict[str, Any]` literals (#18) — use `String` + ctor/index-assign
 - `@classmethod` / class-level state (#10, #14) — module globals instead
 - `isinstance` / `hash` builtins (#12) — strcmp / placeholder workarounds in Key

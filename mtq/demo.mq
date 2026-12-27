@@ -25,10 +25,11 @@ fn main():
     printf("widget children=%ld\n", kids.length())
     let cid as str = (deref t).get_unique_id()
     printf("widget id=%s\n", cid.data)
-    // Inherited METHOD calls on Container hit the undefined-mangled-name
-    // gap (tracked issue) — the super().__init__ chain is demonstrated
-    // via the inherited FIELD read instead (flattened layout + __base_
-    // field-index fallback).
+    // Inherited METHOD calls work now (mantiq #17 — __base_ chain fallback
+    // at the call site); the super().__init__ chain is additionally shown
+    // via the inherited FIELD read.
+    let ckids as List[Widget] = (deref c).get_children()
+    printf("container children=%ld\n", ckids.length())
     let ck as Key = (deref c).key
     printf("container key=%s\n", ck.value.data)
     let props as Dict[String, String] = (deref c).render_props()
