@@ -1,0 +1,15 @@
+// pythra-mantiq mtq/ — minimal OO smoke test on nizam 0.3.2.
+// Original draft kept as close as possible; the only required change is
+// DECLARING the field (undeclared self-fields now diagnose E0315, issue #7).
+
+class Test:
+    var name as str
+
+    fn __init__(self as ptr[Test]):
+        (deref self).name = 'Musa'
+
+    fn get_name(self as ptr[Test]):
+        print((deref self).name)
+
+
+Test().get_name()

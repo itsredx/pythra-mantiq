@@ -1,0 +1,36 @@
+// pythra-mantiq mtq/ — OO slice demo: build a small widget tree through the
+// Python-style ctors (auto-invoked __init__ + super chain, nizam #15), then
+// exercise the model methods. Run: nizam build demo.mq && ./demo
+
+from std.collections import List, Dict
+from widget import Framework, Key, Widget, set_framework
+from widgets import Container
+
+
+fn main():
+    let fw as Framework = Framework()
+    set_framework(ref fw)
+
+    let k1 as Key = Key(value = "title-key")
+    let k2 as Key = Key(value = "container-key")
+
+    // Base widget with an empty children list.
+    let t as Widget = Widget(key = k1, children = List[Widget](), cssClass = "title")
+    // Container: super().__init__ chain sets key/_children/_internal_id.
+    let c as Container = Container(child = t, key = k2, padding = 4 to i32, color = "white", decoration = "none", width = 100 to i32, height = 50 to i32, margin = 0 to i32, clipBehavior = "hard", zAxisIndex = 0 to i32)
+
+    print((deref t).__repr__())
+    print((deref k1).__repr__())
+    let kids as List[Widget] = (deref t).get_children()
+    printf("widget children=%ld\n", kids.length())
+    let cid as str = (deref t).get_unique_id()
+    printf("widget id=%s\n", cid.data)
+    // Inherited METHOD calls on Container hit the undefined-mangled-name
+    // gap (tracked issue) — the super().__init__ chain is demonstrated
+    // via the inherited FIELD read instead (flattened layout + __base_
+    // field-index fallback).
+    let ck as Key = (deref c).key
+    printf("container key=%s\n", ck.value.data)
+    let props as Dict[String, String] = (deref c).render_props()
+    let pcss as String = (deref props)["cssClass"]
+    printf("render_props cssClass=%s\n", pcss.data)

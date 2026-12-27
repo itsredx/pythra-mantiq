@@ -30,6 +30,46 @@ framework as a stepping stone toward a JIT/hot-reload UI story.
 - String literals passed to `String`-typed free-fn params arrive as raw `cstr`, so
   hot params like `patch_new(action as cstr, …)` take `cstr` explicitly.
 
+## mtq/ — Mantiq (.mq) mode OO slice
+
+A second slice of the port: the PyThra object model expressed in **Mantiq
+(.mq) mode** — Python-style classes, `__init__`/`__repr__` dunders,
+inheritance with `super().__init__(...)`, f-strings, kwargs ctors.
+
+| File | Contents |
+|---|---|
+| `mtq/test_cc.mq` | Minimal OO smoke test (class + declared field + `__init__`) |
+| `mtq/widget.mq` | `Key`, `Framework`, `Widget` core (base.py port) |
+| `mtq/widgets.mq` | `Container(Widget)` — first subclass, super chain |
+| `mtq/demo.mq` | Builds a small tree; exercises ctors, super, methods, Dict |
+
+**Toolchain note**: requires nizam master with the ctor-`__init__` fixes
+(mantiq #15/#16) — not in any release yet. Build a compiler from master
+(chain tooling or `nizam build src/main.nz`), then:
+
+```sh
+LD_LIBRARY_PATH=<mantiq-repo> nizam build mtq/demo.mq -o /tmp/pythra-mtq-demo \
+    --lib-dir <mantiq-repo>
+/tmp/pythra-mtq-demo
+```
+
+### Verified working
+- Classes with declared fields; `__init__` auto-invocation (exact-arity ctors)
+- `super().__init__(kwargs)` chains; inherited FIELD access (flattened layout)
+- `__repr__`/dunder methods; f-strings; `print`
+- `Set[str]()` / `Dict[String, String]()` ctors; dict index assignment/read
+- Module-level functions + globals (`set_framework` pattern)
+
+### Known gaps (mantiq issues)
+- Inherited METHOD calls on instances (#17) — fields work, methods don't yet
+- `Dict[str, Any]` literals (#18) — use `String` + ctor/index-assign
+- `@classmethod` / class-level state (#10, #14) — module globals instead
+- `isinstance` / `hash` builtins (#12) — strcmp / placeholder workarounds in Key
+- Bare `Tuple` / `()` literals (#9)
+- Empty strings clone to a null data ptr — `printf("%s")` renders `(null)`
+
+Parity notes live inline in the sources.
+
 ## Reconciliation semantics (verified by `src/demo.nz`)
 
 ```

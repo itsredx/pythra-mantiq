@@ -1,0 +1,104 @@
+// pythra-mantiq mtq/ — core UI model (Key, Framework, Widget) in Mantiq
+// (.mq) mode, hand-adapted from pythra-toolkit's base.py for nizam 0.3.2+.
+//
+// Python-parity gaps (tracked in mantiq issues — noted inline):
+//   - isinstance() / hash() builtins unimplemented (#12): Key.__eq__
+//     compares values directly, __hash__ uses a length placeholder.
+//   - @classmethod has no class-level storage (#10/#14): set_framework is
+//     a module-level function writing a module global instead.
+//   - __class__.__name__ reflection unavailable: __repr__ uses literal
+//     class names.
+
+from std.collections import List, Dict, Set
+
+extern fn strcmp(s1 as cstr, s2 as cstr) as i32
+
+
+// Module-level framework reference (the Python class attribute
+// Widget._framework_ref has no storage yet — #14). Declared uninitialized;
+// set via set_framework() before use (module-global initializers with ref
+// expressions don't compile yet).
+var g_framework as ptr[Framework]
+
+
+fn set_framework(framework as ptr[Framework]):
+    g_framework = framework
+
+
+class Framework:
+    pass
+
+
+class Key:
+    var value as str
+
+    fn __init__(self as ptr[Key], value as str):
+        (deref self).value = value
+
+    // Python: isinstance(other, Key) and self.value == other.value.
+    // isinstance is unimplemented, and String `==` compiles to an invalid
+    // icmp on the {ptr,len,cap} struct (the .nz port uses strcmp for the
+    // same reason) — compare contents via strcmp.
+    fn __eq__(self as ptr[Key], other as ptr[Key]) as bool:
+        return strcmp((deref self).value.data, (deref other).value.data) == 0 to i32
+
+    // Python: hash(self.value). The hash builtin is unimplemented —
+    // length placeholder (stable per value, enough for dict slots).
+    fn __hash__(self as ptr[Key]) as i64:
+        return (deref self).value.len to i64
+
+    fn __repr__(self as ptr[Key]) as str:
+        // f-string interpolation of MEMBER expressions passes the raw
+        // {ptr,len,cap} struct to strlen/concat (invalid IR) — bind the
+        // field to a local first (identifier interpolation works).
+        let v as str = (deref self).value
+        return f"Key({v})"
+
+    fn __str_key__(self as ptr[Key]) as str:
+        return (deref self).value
+
+
+class Widget:
+    // Class-attribute default works; per-instance copy for now.
+    var _framework_ref as ptr[Framework] = ref Framework()
+    var key as Key
+    var _children as List[Widget]
+    var _internal_id as str
+    var cssClass as str
+
+    // Python defaults (key=None, children=None) need default-arg machinery
+    // the compiler lacks yet — callers pass every param explicitly. The
+    // `children if children is not None else []` ternary is unverified for
+    // List values (icmp-on-aggregate family), so assignment is direct.
+    fn __init__(self as ptr[Widget], key as Key, children as List[Widget], cssClass as str):
+        (deref self).key = key
+        (deref self)._children = children
+        (deref self)._internal_id = "id_00_00"
+        (deref self).cssClass = cssClass
+
+    fn get_unique_id(self as ptr[Widget]) as str:
+        return (deref self)._internal_id
+
+    fn get_children(self as ptr[Widget]) as List[Widget]:
+        return (deref self)._children
+
+    // Dict[str, Any] literals are half-wired (str-alias key sizes, Any
+    // boxing — tracked issue); String + ctor form is the proven path.
+    fn render_props(self as ptr[Widget]) as Dict[String, String]:
+        return Dict[String, String]()
+
+    fn get_required_css_classes(self as ptr[Widget]) as Set[str]:
+        return Set[str]()
+
+    fn get_static_css_classes(self as ptr[Widget]) as Set[str]:
+        return Set[str]()
+
+    fn get_shared_css_classes(self as ptr[Widget]) as str:
+        return (deref self).cssClass
+
+    fn _get_render_safe_prop(self as ptr[Widget], prop_value as str) as str:
+        return prop_value
+
+    fn __repr__(self as ptr[Widget]) as str:
+        let kv as str = (deref self).key.value
+        return f"Widget(key={kv})"

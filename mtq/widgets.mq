@@ -1,0 +1,47 @@
+// pythra-mantiq mtq/ — first subclass family: Container (pythra widgets.py
+// subset), adapted for nizam 0.3.2+.
+//
+// Adaptations from the Python original (parity gaps noted inline):
+//   - bare `Tuple` style keys unsupported (#9): shared_style is Dict[str,str].
+//   - __init__ arity is exact for the auto-invoked ctor (#15): super()
+//     passes ALL Widget.__init__ params explicitly (no default-arg
+//     machinery yet), so cssClass defaults to "".
+
+from std.collections import Dict, List, Set
+from widget import Framework, Key, Widget
+
+
+class Container(Widget):
+    var shared_style as Dict[String, String] = Dict[String, String]()
+    var padding as i32
+    var color as str
+    var decoration as str
+    var width as i32
+    var height as i32
+    var margin as i32
+    var clipBehavior as str
+    var zAxisIndex as i32
+
+    fn __init__(self as ptr[Container], child as Widget, key as Key, padding as i32, color as str, decoration as str, width as i32, height as i32, margin as i32, clipBehavior as str, zAxisIndex as i32):
+        super().__init__(key = key, children = [child], cssClass = "")
+        (deref self).padding = padding
+        (deref self).color = color
+        (deref self).decoration = decoration
+        (deref self).width = width
+        (deref self).height = height
+        (deref self).margin = margin
+        (deref self).clipBehavior = clipBehavior
+        (deref self).zAxisIndex = zAxisIndex
+
+    // Dict[str, Any] literals are half-wired (str-alias key sizes, Any
+    // boxing — tracked issue); ctor + index assignment is the proven path
+    // (the write-side key conversion is covered by the cstr-key fix).
+    fn render_props(self as ptr[Container]) as Dict[String, String]:
+        var res as Dict[String, String] = Dict[String, String]()
+        res["cssClass"] = (deref self).cssClass
+        return res
+
+    fn get_required_css_classes(self as ptr[Container]) as Set[str]:
+        // Python wraps the style css_class in a Set; the Set(str) ctor form
+        // is unverified, so start from the empty set (gap noted).
+        return Set[str]()
