@@ -46,10 +46,9 @@ id from its allocation address), so rebuilt widgets with matching keys keep thei
 
 ## Build & run
 
-Works with the **installed Nizam release v0.3.0** (no dev toolchain needed):
+Works with the **installed Nizam release v0.3.1+** (no dev toolchain needed):
 
 ```sh
-ulimit -s unlimited          # frontend recursion needs more than the default 8 MB stack
 nizam run src/demo.nz        # prints patches + HTML, writes /tmp/pythra-demo.html
 ```
 
@@ -57,16 +56,18 @@ The demo also writes `/tmp/pythra-demo.html` — open it in a browser to see the
 rendered counter (button `onclick` wiring is emitted but inert without the
 JS bridge, which is out of scope for the slice).
 
-### Troubleshooting (v0.3.0 deb)
+### Troubleshooting (nizam ≤ 0.3.0 — all fixed in v0.3.1)
 
-- **`duplicate struct declaration` in `std/collections.nz`**: a stale v0.2.0-era
-  std in `~/.local/lib/mantiq/std` shadows the deb's std. Replace it with the
-  fresh one:
+- **`duplicate struct declaration` in `std/collections.nz`**: a stale user-local
+  std in `~/.local/lib/mantiq/std` shadows the packaged std. v0.3.1 resolves
+  stdlib roots in priority order with a `std/VERSION` gate so stale installs
+  can't shadow packaged ones. For 0.3.0:
   ```sh
   mv ~/.local/lib/mantiq/std ~/.local/lib/mantiq/std.bak
   ln -s /usr/lib/mantiq/std ~/.local/lib/mantiq/std
   ```
-- **segfault while compiling**: raise the stack limit (`ulimit -s unlimited`).
+- **segfault while compiling**: the frontend overflowed the default 8 MB stack.
+  v0.3.1 raises its own stack limit at startup. For 0.3.0: `ulimit -s unlimited`.
 
 The demo also writes `/tmp/pythra-demo.html` — open it in a browser to see the
 rendered counter (button `onclick` wiring is emitted but inert without the

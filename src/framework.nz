@@ -35,8 +35,9 @@ fn framework_new(root as ptr[Widget]) as ptr[Framework]:
 // The build hook is a build_kind tag dispatched here (no fn pointers).
 fn framework_render(f as ptr[Framework]) as ReconciliationResult:
     var new_root as ptr[Widget] = (deref f).root
-    // NOTE: direct chained access (deref f).root.build_kind mis-resolves
-    // the field index in current codegen — use the two-step form.
+    // NOTE: direct chained access ((deref f).root.build_kind) mis-resolved
+    // the field index in nizam ≤ 0.3.0 codegen (fixed in 0.3.1, mantiq #3);
+    // the two-step form keeps compatibility with 0.3.0.
     let rw as ptr[Widget] = (deref f).root
     if (deref rw).build_kind == 1 to i32:
         new_root = counter_root_build((deref f).state to ptr[State])
