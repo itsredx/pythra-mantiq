@@ -63,7 +63,11 @@ LD_LIBRARY_PATH=<mantiq-repo> nizam build mtq/demo.mq -o /tmp/pythra-mtq-demo \
 - Module-level functions + globals (`set_framework` pattern)
 
 ### Known gaps (mantiq issues)
-- `Dict[str, Any]` literals (#18) — use `String` + ctor/index-assign
+- `Dict[str, Any]` **literal boxing + str-alias keys: fixed (#18, mantiq master)** —
+  `Dict[str, X]` keys/values now size correctly and `Any`-valued literal items box
+  into fat `{ ptr, ptr }` slots; the mtq slice can switch off the
+  `Dict[String, String]` workaround. Index-assign into `Any` dicts still emits
+  invalid IR (#19) — literals and `has`/`len` are safe.
 - `@classmethod` / class-level state (#10, #14) — module globals instead
 - `isinstance` / `hash` builtins (#12) — strcmp / placeholder workarounds in Key
 - Bare `Tuple` / `()` literals (#9)
